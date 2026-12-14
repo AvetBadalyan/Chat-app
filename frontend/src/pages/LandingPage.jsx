@@ -13,12 +13,28 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '../store/useAuthStore'
 
-// Hook for intersection observer animations
+// Hook for intersection observer animations.
+// Two cases handled without synchronous setState in effect body (lint-safe):
+//   1. prefers-reduced-motion: initialised via lazy useState, no effect needed.
+//   2. Element already in viewport at mount: state updated via requestAnimationFrame
+//      callback so the setState is in an async callback, not the effect body.
 const useInView = () => {
 	const ref = useRef(null)
-	const [isInView, setIsInView] = useState(false)
+	// Lazy initialiser runs once on mount. For reduced-motion users, start
+	// immediately in-view so no opacity-0 state is ever applied.
+	const [isInView, setIsInView] = useState(
+		() =>
+			typeof window !== 'undefined' &&
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches
+	)
 
 	useEffect(() => {
+		// Already in-view (reduced-motion case handled by useState initialiser).
+		if (isInView) return
+
+		const el = ref.current
+		if (!el) return
+
 		const observer = new IntersectionObserver(
 			([entry]) => {
 				if (entry.isIntersecting) {
@@ -29,29 +45,36 @@ const useInView = () => {
 			{ threshold: 0.1 }
 		)
 
-		if (ref.current) {
-			observer.observe(ref.current)
+		// If the element is already on screen at page load, fire via rAF so the
+		// setState lands in an async callback (keeps the lint rule happy and avoids
+		// a synchronous extra render inside the effect body).
+		const { top, bottom } = el.getBoundingClientRect()
+		if (top < window.innerHeight && bottom > 0) {
+			const raf = requestAnimationFrame(() => setIsInView(true))
+			return () => cancelAnimationFrame(raf)
 		}
 
+		observer.observe(el)
 		return () => observer.disconnect()
-	}, [])
+	}, [isInView])
 
 	return [ref, isInView]
 }
 
-// Animated counter component
+// Animated counter component.
+// Reduced-motion users get the final value via the lazy useState initialiser —
+// no setState call needed inside the effect for that case.
 const AnimatedCounter = ({ end, duration = 2000, suffix = '' }) => {
-	const [count, setCount] = useState(0)
+	// Read once at component mount — OS preference rarely changes mid-session.
+	const reducedMotion =
+		typeof window !== 'undefined' &&
+		window.matchMedia('(prefers-reduced-motion: reduce)').matches
+	// Reduced-motion users start at the final value; others animate from 0.
+	const [count, setCount] = useState(reducedMotion ? end : 0)
 	const [ref, isInView] = useInView()
-
-	// Users who asked for less motion see the final number without counting up
-	const reducedMotion = window.matchMedia(
-		'(prefers-reduced-motion: reduce)'
-	).matches
 
 	useEffect(() => {
 		if (!isInView || reducedMotion) return
-
 		let startTime
 		let frameId
 		const animate = currentTime => {
@@ -63,14 +86,13 @@ const AnimatedCounter = ({ end, duration = 2000, suffix = '' }) => {
 			}
 		}
 		frameId = requestAnimationFrame(animate)
-
 		// Stop the animation if the component is removed
 		return () => cancelAnimationFrame(frameId)
 	}, [isInView, reducedMotion, end, duration])
 
 	return (
 		<span ref={ref}>
-			{reducedMotion ? end : count}
+			{count}
 			{suffix}
 		</span>
 	)

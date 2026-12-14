@@ -180,7 +180,7 @@ const MessageInput = () => {
 				</div>
 				<button
 					type="submit"
-					className="btn btn-circle btn-primary"
+					className="btn btn-circle btn-primary h-11 w-11"
 					disabled={(!text.trim() && !imagePreview) || isSending}
 					aria-label="Send message"
 				>
